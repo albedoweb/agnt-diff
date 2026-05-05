@@ -379,6 +379,9 @@ def main():
     )
     compare_parser.add_argument("--json", action="store_true", help="Output JSON")
 
+    # ---- doctor ----
+    subparsers.add_parser("doctor", help="Guided first-run check: find sessions, suggest next commands")
+
     args = parser.parse_args()
 
     if args.command is None:
@@ -433,6 +436,8 @@ def main():
         _handle_commands(args)
     elif args.command == "recommend":
         _handle_recommend(args)
+    elif args.command == "doctor":
+        _handle_doctor(args)
 
 
 def _handle_compare(args):
@@ -1876,3 +1881,92 @@ def _handle_marks_rm(args):
         print(f"Error: marker {args.id!r} not found")
         sys.exit(1)
     print(f"Deleted: {args.id}")
+
+
+def _handle_doctor(args):
+    """Guided first-run check: find coding-agent sessions and suggest next steps."""
+    print("agnt-diff v0.1.0-alpha — guided first run")
+    print()
+
+    # Current project
+    try:
+        import subprocess
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True
+        )
+        if result.returncode == 0:
+            project_root = result.stdout.strip()
+            print(f"Current project: {project_root}")
+        else:
+            project_root = str(Path.cwd())
+            print(f"Current directory: {project_root} (not a git repo)")
+    except Exception:
+        project_root = str(Path.cwd())
+        print(f"Current directory: {project_root}")
+
+    print()
+
+    # Check Claude Code
+    cc_im = REGISTRY.get("claude-code")
+    if cc_im:
+        try:
+            cc_sessions = cc_im.list_sessions(cwd=project_root)
+            cc_total = len(cc_im.list_sessions(cwd=None))
+            print(f"Claude Code sessions: {len(cc_sessions)} in this project ({cc_total} total on machine)")
+        except Exception:
+            print("Claude Code: could not scan sessions")
+    else:
+        print("Claude Code: importer not available")
+
+    # Check Codex
+    cx_im = REGISTRY.get("codex")
+    if cx_im:
+        try:
+            cx_sessions = cx_im.list_sessions(cwd=project_root)
+            cx_total = len(cx_im.list_sessions(cwd=None))
+            print(f"Codex CLI sessions:  {len(cx_sessions)} in this project ({cx_total} total on machine)")
+        except Exception:
+            print("Codex CLI: could not scan sessions")
+    else:
+        print("Codex CLI: importer not available")
+
+    print()
+
+    # Check imported state
+    try:
+        from agnt.storage import runs_root
+        root = runs_root()
+        if root.exists():
+            imported = [d.name for d in root.iterdir() if d.is_dir() and not d.name.endswith(".tmp")]
+            print(f"Imported runs: {len(imported)} in {root}")
+        else:
+            print(f"No imported runs yet (state dir: {root})")
+    except Exception:
+        print("Could not check imported state")
+
+    print()
+
+    # Suggest next commands
+    print("Next commands to try:")
+    print()
+    if cc_im:
+        try:
+            if len(cc_im.list_sessions(cwd=project_root)) > 0:
+                print(f"  agnt-diff import claude-code --last 50 --cwd .")
+        except Exception:
+            pass
+    if cx_im:
+        try:
+            if len(cx_im.list_sessions(cwd=project_root)) > 0:
+                print(f"  agnt-diff import codex --last 50 --cwd .")
+        except Exception:
+            pass
+    print(f"  agnt-diff stats --cwd .")
+    print(f"  agnt-diff diagnose --cwd .")
+    print(f"  agnt-diff commands --cwd . --only-errors")
+    print(f"  agnt-diff recommend --cwd . --top 5")
+    print()
+    print("To mark a workflow change and compare before/after:")
+    print(f"  agnt-diff mark \"Change description\" --cwd .")
+    print(f"  agnt-diff compare --window 20 --cwd .")
