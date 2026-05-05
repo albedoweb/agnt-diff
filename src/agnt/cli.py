@@ -5,7 +5,14 @@ import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from agnt.charts import bar_chart, distribution_viz, sparkline, trend_arrow
+from agnt.anonymize import redact_json_output
+
+
+def _print_json(data: dict, args) -> None:
+    """Print JSON, optionally redacting paths."""
+    if getattr(args, "anonymize_paths", False):
+        data = redact_json_output(data, True)
+    print(json.dumps(data, indent=2, ensure_ascii=False))
 from agnt.context import resolve_project_cwd
 from agnt.diff import diff
 from agnt.diagnostics import diagnose
@@ -41,10 +48,16 @@ def _parse_since(since: str | None) -> int | None:
 
 
 def main():
+    # Parent parser for shared output flags
+    output_parent = argparse.ArgumentParser(add_help=False)
+    output_parent.add_argument("--anonymize-paths", action="store_true",
+                                help="Redact home directory paths for safe sharing")
+
     parser = argparse.ArgumentParser(
         prog="agnt-diff",
         description="Local-first stats and debugging for agent runs (pg_stat for agents)",
     )
+    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
     subparsers = parser.add_subparsers(dest="command")
 
     # ---- import ----
@@ -66,6 +79,8 @@ def main():
         p.add_argument("--dry-run", action="store_true", help="Parse without writing to disk")
         p.add_argument("--cwd", help="Filter by working directory (for --latest, --since)")
         p.add_argument("--since", help="Import sessions from last N days (e.g. 14d)")
+        p.add_argument("--last", type=int, metavar="N", help="Import last N sessions (sorted by recency)")
+        p.add_argument("--all-cwds", action="store_true", help="Import sessions from all projects (overrides default cwd scope)")
 
     # ---- sessions ----
     sessions_parser = subparsers.add_parser(
@@ -110,7 +125,7 @@ def main():
     sessions_list.add_argument("--include-empty", action="store_true", help="Show 0-turn sessions")
 
     # ---- stats ----
-    stats_parser = subparsers.add_parser("stats", help="Show aggregate workload stats (pg_stat for agents)")
+    stats_parser = subparsers.add_parser("stats", help="Show aggregate workload stats (pg_stat for agents)", parents=[output_parent])
     stats_parser.add_argument("action", nargs="?", choices=["compare"], help="compare: before/after marker comparison")
     stats_parser.add_argument("--cwd", help="Filter by project (e.g. 'citadel', 'Obsidian', or full path)")
     stats_parser.add_argument("--last", type=int, default=50, help="Limit to N most recent runs (default 50)")
@@ -178,7 +193,7 @@ def main():
     marks_rm.add_argument("--yes", action="store_true", help="Skip confirmation")
 
     # ---- diagnose ----
-    diagnose_parser = subparsers.add_parser("diagnose", help="Diagnose workload issues and recommendations")
+    diagnose_parser = subparsers.add_parser("diagnose", help="Diagnose workload issues and recommendations", parents=[output_parent])
     diagnose_parser.add_argument("--cwd", help="Filter by project (e.g. 'citadel')")
     diagnose_parser.add_argument("--metric", default="error-rate", choices=["error-rate", "bash-errors", "edit-retries"])
     diagnose_parser.add_argument("--pattern", help="Filter Bash errors by command pattern, e.g. git")
@@ -202,7 +217,7 @@ def main():
     runs_parser.add_argument("--json", action="store_true", help="Output JSON")
 
     # ---- show ----
-    show_parser = subparsers.add_parser("show", help="Show run timeline (drill-down)")
+    show_parser = subparsers.add_parser("show", help="Show run timeline (drill-down)", parents=[output_parent])
     show_parser.add_argument(
         "run_id",
         help="Run ID under .runs/, or 'latest' for the most recent imported run",
@@ -258,6 +273,7 @@ def main():
     outliers_parser = subparsers.add_parser(
         "outliers",
         help="Runs above median for a metric",
+        parents=[output_parent],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Run ids: cc_<session-start-local>_<sessionId[:8]> (Claude Code); "
@@ -297,7 +313,7 @@ def main():
     costs_parser.add_argument("--json", action="store_true")
 
     # ---- commands ----
-    commands_parser = subparsers.add_parser("commands", help="Top commands across sessions")
+    commands_parser = subparsers.add_parser("commands", help="Top commands across sessions", parents=[output_parent])
     commands_parser.add_argument("--cwd", help="Filter by project")
     commands_parser.add_argument("--last", type=int, default=50, help="Limit to N most recent runs (default 50)")
     commands_parser.add_argument("--since", help="Only runs from last N days (e.g. 7d)")
@@ -317,7 +333,7 @@ def main():
     commands_parser.add_argument("--json", action="store_true", help="Output JSON")
 
     # ---- recommend ----
-    recommend_parser = subparsers.add_parser("recommend", help="Recommend agent instruction improvements")
+    recommend_parser = subparsers.add_parser("recommend", help="Recommend agent instruction improvements", parents=[output_parent])
     recommend_parser.add_argument("--top", type=int, default=5, help="How many recommendations to show (default 5)")
     recommend_parser.add_argument("--cwd", help="Filter by project")
     recommend_parser.add_argument("--last", type=int, default=50, help="Limit to N most recent runs (default 50)")
@@ -677,10 +693,25 @@ def _handle_import(args):
         bool(args.latest),
         args.nth is not None,
         bool(args.session),
+        args.last is not None,
     ])
     if sel > 1:
-        print("Choose only one of: SESSION, --nth, --latest, --since")
+        print("Choose only one of: SESSION, --nth, --latest, --since, --last")
         sys.exit(1)
+
+    # Auto-resolve cwd to current git root when not explicitly set
+    resolved_cwd = args.cwd
+    if not resolved_cwd and not getattr(args, "all_cwds", False):
+        try:
+            import subprocess
+            result = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"],
+                capture_output=True, text=True
+            )
+            if result.returncode == 0:
+                resolved_cwd = result.stdout.strip()
+        except Exception:
+            pass
 
     if args.since:
         # Batch import: all sessions from last N days, filtered by cwd
@@ -690,23 +721,22 @@ def _handle_import(args):
             print("Error: --since must be like '7d' or '14d'")
             sys.exit(1)
 
-        all_sessions = im.list_sessions(cwd=args.cwd)
+        all_sessions = im.list_sessions(cwd=resolved_cwd)
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         for s in all_sessions:
             ts = s.get("timestamp", "")
             if ts and ts >= cutoff.strftime("%Y-%m-%d"):
                 sessions.append(s)
         print(f"Importing {len(sessions)} {label} sessions from last {days} days" +
-              (f" (cwd: {args.cwd})" if args.cwd else ""))
+              (f" (cwd: {resolved_cwd})" if resolved_cwd else ""))
     elif args.latest:
-        cwd = args.cwd
-        session_path = im.find_latest_session(cwd=cwd)
+        session_path = im.find_latest_session(cwd=resolved_cwd)
         if session_path is None:
             print(f"No {label} sessions found.")
             sys.exit(1)
         sessions = [{"path": str(session_path)}]
     elif args.nth is not None:
-        all_sessions = im.list_sessions(cwd=args.cwd)
+        all_sessions = im.list_sessions(cwd=resolved_cwd)
         n = args.nth
         if n < 1 or n > len(all_sessions):
             print(
@@ -715,6 +745,11 @@ def _handle_import(args):
             )
             sys.exit(1)
         sessions = [{"path": all_sessions[n - 1]["path"]}]
+    elif args.last is not None:
+        all_sessions = im.list_sessions(cwd=resolved_cwd)
+        sessions = all_sessions[:args.last]
+        print(f"Importing {len(sessions)} most recent {label} sessions" +
+              (f" (cwd: {resolved_cwd})" if resolved_cwd else ""))
     elif args.session:
         session_path = im.find_session(args.session)
         if session_path is None:
@@ -722,7 +757,7 @@ def _handle_import(args):
             sys.exit(1)
         sessions = [{"path": str(session_path)}]
     else:
-        print("Specify a session ID/path, --nth N, --latest, or --since 14d.")
+        print("Specify a session ID/path, --nth N, --last N, --latest, or --since 14d.")
         sys.exit(1)
 
     imported = 0
@@ -816,13 +851,13 @@ def _handle_stats(args):
                 pass
         ts = stats_timeseries(cwd=effective_cwd, last=last, period=args.period)
         if args.json:
-            print(json.dumps(ts, indent=2, ensure_ascii=False))
+            _print_json(ts, args)
             return
         _print_timeseries(ts, sparklines=args.sparklines)
     elif args.sparklines:
         trends = stats_trends(cwd=effective_cwd, last=last)
         if args.json:
-            print(json.dumps(trends, indent=2, ensure_ascii=False))
+            _print_json(trends, args)
             return
         _print_trends(trends)
     else:
@@ -846,21 +881,24 @@ def _handle_stats(args):
                 print(f"Error: {e}")
                 sys.exit(1)
             if args.json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                _print_json(result, args)
                 return
             _print_stats(result)
         else:
             # No --cwd or --cwd all: show project overview
             if args.json:
-                print(json.dumps({"projects": list_projects_enriched()}, indent=2, ensure_ascii=False))
+                _print_json({"projects": list_projects_enriched()}, args)
                 return
             _print_projects_overview()
 
 
 def _print_stats(s: dict):
     if s.get("sessions", 0) == 0:
-        print("No sessions found. Import some with: agnt-diff import claude-code --latest")
-        return
+        cwd = s.get("cwd_filter", "")
+        print(f"No imported sessions found for {cwd}.")
+        print(f"Try: agnt-diff sessions list claude-code --cwd .")
+        print(f"     agnt-diff import claude-code --last 50 --cwd .")
+        sys.exit(1)
 
     cwd = s.get("cwd_filter", "")
     if s.get("group_by") == "outcome":
@@ -1394,7 +1432,7 @@ def _handle_outliers(args):
         print(f"Error: {e}")
         sys.exit(1)
     if args.json:
-        print(json.dumps(rows, indent=2))
+        _print_json(rows, args)
         return
     if not rows:
         print("No outliers in window (or no runs above median).")
