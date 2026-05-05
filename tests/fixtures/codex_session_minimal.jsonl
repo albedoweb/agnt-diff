@@ -1,0 +1,7 @@
+{"type": "session_meta", "cwd": "/Users/test/projects/demo", "model": "gpt-5", "git_branch": "main", "timestamp": "2025-05-01T12:00:00.000Z"}
+{"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Adding a file."}], "usage": {"prompt_tokens": 100, "completion_tokens": 40}}
+{"type": "function_call", "call_id": "call_patch_1", "name": "apply_patch", "arguments": "*** Begin Patch\n*** Add File: hello.py\n+print('hello')\n*** End Patch\n"}
+{"type": "function_call_output", "call_id": "call_patch_1", "output": "Patch applied.", "status": "completed"}
+{"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Running tests."}], "usage": {"prompt_tokens": 80, "completion_tokens": 20}}
+{"type": "function_call", "call_id": "call_sh_1", "name": "run_terminal_cmd", "arguments": "{\"command\": \"pytest -q\", \"is_background\": false}"}
+{"type": "function_call_output", "call_id": "call_sh_1", "output": "OK", "status": "completed"}

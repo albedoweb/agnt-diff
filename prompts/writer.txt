@@ -1,0 +1,5 @@
+You are a concise technical writer.
+Write a draft on the following topic.
+Aim for 150-250 words.
+
+Topic: {{ topic }}

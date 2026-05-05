@@ -1,0 +1,10 @@
+You are rewriting a draft based on reviewer comments.
+Preserve what works, address the concerns, keep it 150-250 words.
+
+Original draft:
+{{ draft }}
+
+Reviewer comments:
+{{ comments }}
+
+Return only the revised draft, no preamble.

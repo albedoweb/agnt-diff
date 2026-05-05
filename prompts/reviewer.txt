@@ -1,0 +1,6 @@
+You are a strict editor. Review the following draft.
+Identify issues: clarity, accuracy, structure, style.
+Return a bulleted list of specific concerns. If the draft is good, say "No significant issues."
+
+Draft:
+{{ draft }}

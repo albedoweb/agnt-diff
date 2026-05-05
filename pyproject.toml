@@ -1,0 +1,48 @@
+[project]
+name = "agnt-diff"
+version = "0.1.0"
+description = "Local-first diff and replay for agent runs"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+agnt-diff = "agnt.cli:main"
+agnt = "agnt.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agnt"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# TID252: ban relative imports (use agnt.* only).
+select = ["E9", "F63", "F7", "F82", "TID252"]
+
+[tool.mypy]
+# Ban relative imports: use Ruff TID252 (mypy has no first-class equivalent).
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_return_any = false
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = false
+exclude = ["^tests/"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.20.2",
+    "ruff>=0.15.12",
+    "types-pyyaml>=6.0.12.20260408",
+]
